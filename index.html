@@ -6,6 +6,7 @@
     <title>Professional Morse Code Translator</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
         body {
@@ -32,6 +33,40 @@
         }
         textarea::-webkit-scrollbar-thumb:hover {
             background: rgba(255, 255, 255, 0.3);
+        }
+        /* Custom range slider styling */
+        input[type='range'] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 6px;
+            border-radius: 3px;
+            background: #e2e8f0;
+            outline: none;
+            cursor: pointer;
+        }
+        input[type='range']::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            box-shadow: 0 0 6px rgba(59, 130, 246, 0.5);
+            transition: transform 0.15s ease;
+        }
+        input[type='range']::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+        input[type='range']::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            border: none;
+            box-shadow: 0 0 6px rgba(59, 130, 246, 0.5);
         }
     </style>
 </head>
@@ -88,7 +123,7 @@
             </div>
 
             <!-- Output Panel -->
-            <div class="flex-1 flex flex-col bg-slate-800 rounded-3xl border border-slate-700 overflow-hidden shadow-xl relative">
+            <div class="flex-1 flex flex-col bg-slate-800 rounded-3xl border border-slate-700 overflow-hidden shadow-xl">
                 <div class="bg-slate-800/50 p-4 border-b border-slate-700 flex justify-between items-center">
                     <h2 id="outputLabel" class="text-sm font-semibold text-slate-300 uppercase tracking-wider">Morse Code</h2>
                     <div class="flex gap-3">
@@ -98,14 +133,35 @@
                     </div>
                 </div>
                 <textarea id="outputBox" class="flex-1 w-full p-6 bg-transparent resize-none outline-none text-lg text-indigo-300 morse-font" readonly placeholder="Translation will appear here..."></textarea>
-                
-                <!-- Audio Play Button -->
-                <button id="playBtn" onclick="playMorseAudio()" class="absolute bottom-6 right-6 bg-emerald-500 hover:bg-emerald-400 text-white px-4 py-3 rounded-2xl shadow-lg shadow-emerald-500/20 transition-transform active:scale-95 flex items-center gap-2 font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
-                    <i data-lucide="volume-2" class="w-5 h-5"></i>
-                    <span>Play</span>
-                </button>
             </div>
 
+        </div>
+
+        <!-- Controls Panel -->
+        <div class="flex flex-wrap justify-center items-center gap-4 mt-2">
+            <button id="playBtn" onclick="playMorseAudio()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-2xl shadow-lg shadow-emerald-600/20 transition-all active:scale-95 flex items-center gap-2 font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
+                <i data-lucide="volume-2" class="w-5 h-5"></i>
+                <span>Play Audio</span>
+            </button>
+            <button id="saveMp3Btn" onclick="saveMorseMp3()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-3 rounded-2xl shadow-lg shadow-indigo-600/20 transition-all active:scale-95 flex items-center gap-2 font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
+                <i data-lucide="download" class="w-5 h-5"></i>
+                <span>Save MP3</span>
+            </button>
+        </div>
+
+        <!-- Audio Settings Panel -->
+        <div class="bg-slate-800 rounded-3xl border border-slate-700 p-6 shadow-xl mt-2">
+            <h2 class="text-lg font-bold text-blue-400 mb-5">Audio Settings</h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                    <label class="text-sm text-slate-300 mb-2 block">Frequency: <span id="freqValue" class="text-white font-semibold">600</span>Hz</label>
+                    <input type="range" id="freqSlider" min="400" max="800" value="600" step="1" oninput="updateFreqLabel()">
+                </div>
+                <div>
+                    <label class="text-sm text-slate-300 mb-2 block">Speed: <span id="speedValue" class="text-white font-semibold">15</span> WPM</label>
+                    <input type="range" id="speedSlider" min="5" max="40" value="15" step="1" oninput="updateSpeedLabel()">
+                </div>
+            </div>
         </div>
     </main>
 
@@ -136,6 +192,9 @@
 
         // Application State
         let isTextToMorse = true; 
+        let isPlaying = false;
+        let shouldStopPlaying = false;
+        let isSaving = false;
         
         // DOM Elements
         const inputBox = document.getElementById('inputBox');
@@ -144,12 +203,24 @@
         const outputLabel = document.getElementById('outputLabel');
         const morseKeyboard = document.getElementById('morseKeyboard');
         const playBtn = document.getElementById('playBtn');
+        const saveMp3Btn = document.getElementById('saveMp3Btn');
+
+        // Update button states based on presence of morse code
+        function updateButtonStates() {
+            const morseText = isTextToMorse ? outputBox.value : inputBox.value;
+            const hasMorse = morseText && morseText.trim().length > 0;
+            
+            // If playing, we don't disable playBtn so user can click Stop
+            playBtn.disabled = (!hasMorse && !isPlaying) || isSaving;
+            saveMp3Btn.disabled = !hasMorse || isPlaying || isSaving;
+        }
 
         // Translation Logic
         function translate() {
             const input = inputBox.value;
             if (!input.trim()) {
                 outputBox.value = '';
+                updateButtonStates();
                 return;
             }
 
@@ -171,6 +242,7 @@
                 }).join(' ');
                 outputBox.value = translated;
             }
+            updateButtonStates();
         }
 
         function handleInput() {
@@ -189,12 +261,10 @@
                 inputBox.classList.remove('morse-font', 'text-indigo-300');
                 outputBox.classList.add('morse-font', 'text-indigo-300');
                 morseKeyboard.classList.add('hidden');
-                playBtn.classList.remove('hidden');
             } else {
                 inputBox.classList.add('morse-font', 'text-indigo-300');
                 outputBox.classList.remove('morse-font', 'text-indigo-300');
                 morseKeyboard.classList.remove('hidden');
-                playBtn.classList.add('hidden'); // Only play from output if TextToMorse
             }
 
             // Swap text contents
@@ -202,6 +272,7 @@
             inputBox.value = outputBox.value;
             outputBox.value = temp;
             
+            updateButtonStates();
             inputBox.focus();
         }
 
@@ -221,6 +292,7 @@
         function clearInput() {
             inputBox.value = '';
             outputBox.value = '';
+            updateButtonStates();
             inputBox.focus();
         }
 
@@ -252,25 +324,40 @@
         // Web Audio API for Morse Code Playback
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         let audioCtx;
-        let isPlaying = false;
 
         async function playMorseAudio() {
             const morseText = isTextToMorse ? outputBox.value : inputBox.value;
-            if (!morseText || isPlaying) return;
+            if (!morseText) return;
+
+            if (isPlaying) {
+                shouldStopPlaying = true;
+                return;
+            }
 
             isPlaying = true;
-            playBtn.innerHTML = '<i data-lucide="square" class="w-5 h-5"></i><span>Playing...</span>';
+            shouldStopPlaying = false;
+            updateButtonStates();
+            
+            playBtn.innerHTML = '<i data-lucide="square" class="w-5 h-5"></i><span>Stop</span>';
             lucide.createIcons();
-            playBtn.classList.replace('bg-emerald-500', 'bg-red-500');
-            playBtn.classList.replace('hover:bg-emerald-400', 'hover:bg-red-400');
+            playBtn.classList.replace('bg-emerald-600', 'bg-red-600');
+            playBtn.classList.replace('hover:bg-emerald-500', 'hover:bg-red-500');
 
             if (!audioCtx) audioCtx = new AudioContext();
-            
-            const dotDuration = 80; // ms
-            const freq = 600; // Hz
+            if (audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+
+            const freq = parseInt(document.getElementById('freqSlider').value);
+            const wpm = parseInt(document.getElementById('speedSlider').value);
+            const dotDuration = 1200 / wpm; // ms (standard PARIS timing)
 
             const playBeep = (duration) => {
                 return new Promise(resolve => {
+                    if (shouldStopPlaying) {
+                        resolve();
+                        return;
+                    }
                     const osc = audioCtx.createOscillator();
                     const gain = audioCtx.createGain();
                     
@@ -296,6 +383,7 @@
             const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
             for (let i = 0; i < morseText.length; i++) {
+                if (shouldStopPlaying) break;
                 const char = morseText[i];
                 if (char === '.') {
                     await playBeep(dotDuration);
@@ -311,11 +399,139 @@
             }
 
             isPlaying = false;
-            playBtn.innerHTML = '<i data-lucide="volume-2" class="w-5 h-5"></i><span>Play</span>';
+            shouldStopPlaying = false;
+            playBtn.innerHTML = '<i data-lucide="volume-2" class="w-5 h-5"></i><span>Play Audio</span>';
             lucide.createIcons();
-            playBtn.classList.replace('bg-red-500', 'bg-emerald-500');
-            playBtn.classList.replace('hover:bg-red-400', 'hover:bg-emerald-400');
+            playBtn.classList.replace('bg-red-600', 'bg-emerald-600');
+            playBtn.classList.replace('hover:bg-red-500', 'hover:bg-emerald-500');
+            updateButtonStates();
         }
+
+        async function saveMorseMp3() {
+            const morseText = isTextToMorse ? outputBox.value : inputBox.value;
+            if (!morseText || isSaving) return;
+
+            isSaving = true;
+            updateButtonStates();
+
+            const originalSaveContent = saveMp3Btn.innerHTML;
+            saveMp3Btn.innerHTML = '<i data-lucide="loader" class="w-5 h-5 animate-spin"></i><span>Generating...</span>';
+            lucide.createIcons();
+
+            try {
+                const sampleRate = 44100;
+                const wpm = parseInt(document.getElementById('speedSlider').value);
+                const dotDuration = (1200 / wpm) / 1000; // seconds (standard PARIS timing)
+                
+                // Calculate precise timeline of beeps
+                let currentTime = 0;
+                const tones = [];
+                
+                for (let i = 0; i < morseText.length; i++) {
+                    const char = morseText[i];
+                    if (char === '.') {
+                        tones.push({ time: currentTime, duration: dotDuration });
+                        currentTime += dotDuration * 2;
+                    } else if (char === '-') {
+                        tones.push({ time: currentTime, duration: dotDuration * 3 });
+                        currentTime += dotDuration * 4;
+                    } else if (char === ' ') {
+                        currentTime += dotDuration * 2;
+                    } else if (char === '/') {
+                        currentTime += dotDuration * 6;
+                    }
+                }
+                
+                const totalDuration = currentTime;
+                if (totalDuration === 0) {
+                    throw new Error("No Morse code text to generate audio for.");
+                }
+
+                // Render using OfflineAudioContext
+                const offlineCtx = new OfflineAudioContext(1, Math.ceil(sampleRate * totalDuration), sampleRate);
+                
+                tones.forEach(tone => {
+                    const osc = offlineCtx.createOscillator();
+                    const gain = offlineCtx.createGain();
+                    
+                    osc.type = 'sine';
+                    osc.frequency.value = parseInt(document.getElementById('freqSlider').value);
+                    
+                    gain.gain.setValueAtTime(0, tone.time);
+                    gain.gain.linearRampToValueAtTime(1, tone.time + 0.01);
+                    gain.gain.setValueAtTime(1, tone.time + tone.duration - 0.01);
+                    gain.gain.linearRampToValueAtTime(0, tone.time + tone.duration);
+                    
+                    osc.connect(gain);
+                    gain.connect(offlineCtx.destination);
+                    
+                    osc.start(tone.time);
+                    osc.stop(tone.time + tone.duration);
+                });
+                
+                const renderedBuffer = await offlineCtx.startRendering();
+                const floatBuffer = renderedBuffer.getChannelData(0);
+                
+                // Convert Float32Array to 16-bit signed PCM
+                const samples = new Int16Array(floatBuffer.length);
+                for (let i = 0; i < floatBuffer.length; i++) {
+                    let s = Math.max(-1, Math.min(1, floatBuffer[i]));
+                    samples[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                }
+                
+                // Encode to MP3 using lamejs
+                if (typeof lamejs === 'undefined') {
+                    throw new Error("MP3 Encoder library (lamejs) not loaded.");
+                }
+                const mp3encoder = new lamejs.Mp3Encoder(1, sampleRate, 128);
+                const mp3Data = [];
+                const sampleBlockSize = 1152;
+                
+                for (let i = 0; i < samples.length; i += sampleBlockSize) {
+                    const sampleChunk = samples.subarray(i, i + sampleBlockSize);
+                    const mp3buf = mp3encoder.encodeBuffer(sampleChunk);
+                    if (mp3buf.length > 0) {
+                        mp3Data.push(mp3buf);
+                    }
+                }
+                
+                const mp3bufFlush = mp3encoder.flush();
+                if (mp3bufFlush.length > 0) {
+                    mp3Data.push(mp3bufFlush);
+                }
+                
+                const blob = new Blob(mp3Data, { type: 'audio/mp3' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'morse-code.mp3';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                
+                showToast("MP3 file downloaded successfully!");
+            } catch (err) {
+                console.error("Error generating MP3:", err);
+                showToast("Error generating MP3 file.");
+            } finally {
+                isSaving = false;
+                saveMp3Btn.innerHTML = originalSaveContent;
+                lucide.createIcons();
+                updateButtonStates();
+            }
+        }
+
+        // Slider label update helpers
+        function updateFreqLabel() {
+            document.getElementById('freqValue').textContent = document.getElementById('freqSlider').value;
+        }
+        function updateSpeedLabel() {
+            document.getElementById('speedValue').textContent = document.getElementById('speedSlider').value;
+        }
+
+        // Initialize button states on load
+        updateButtonStates();
     </script>
 </body>
 </html>
